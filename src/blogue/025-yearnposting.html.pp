@@ -108,7 +108,7 @@ and so it is deflected into yearnposting, which can function either ejectively o
 [4] MCWILLIAMS11, ch. 14 Hysterical Personalities (p. 316):
 <blockquote>
 	Repression can be a useful defense, but it is a brittle and
-	unreliable one when directed against <a href="/assets/blogue/025.01-im-an-adult-woman-whos-horny-all-the-time.mp4">normal impulses that will continue
+	unreliable one when directed against <a href="/content/assets/blogue/025.01-im-an-adult-woman-whos-horny-all-the-time.mp4">normal impulses that will continue
 	to exert a pressure for discharge</a>.
 </blockquote>
 </div>

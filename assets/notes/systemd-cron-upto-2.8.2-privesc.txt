@@ -1,0 +1,319 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Update to systemd-cron 2.5.3.
+                                        <https://github.com/systemd-cron/systemd-cron/releases/tag/v2.8.3>
+
+One of the vulnerabilities was reported around 10am CET on 2026-12-01.
+I discovered the rest and authored the patches, included in 2.5.3,
+distributing them around 2pm to Alexandre and the submitter only.
+                                        <https://github.com/systemd-cron/systemd-cron/compare/v2.8.2...v2.8.3>
+
+Alexandre and I have failed to achieve any response from the Debian Security team,
+v/v CVE assignment or otherwise, since 2026-12-03,
+and Alexandre decided to cut the release tonight.
+I had been thinking much the same.
+                                        <https://101010.pl/@nabijaczleweli/117837882575465557>
+
+Below is a decrypted version of the report I sent to the Debian Security Team.
+
+This file is                            <https://nabijaczleweli.xyz/content/assets/notes/systemd-cron-upto-2.8.2-privesc.txt>,
+decrypted and decoded from the original <https://nabijaczleweli.xyz/content/assets/notes/systemd-cron-upto-2.8.2-privesc.mbox>;
+direct gpg -d 2>&1                      <https://nabijaczleweli.xyz/content/assets/notes/systemd-cron-upto-2.8.2-privesc.mbox.gpg-d>.
+
+наб
+2026-12-23T23:40:51+01:00
+
+
+- From nabijaczleweli@nabijaczleweli.xyz Thu Dec  3 09:41:58 2026
+Date: Thu, 3 Dec 2026 09:41:58 +0100
+From: наб <nabijaczleweli@nabijaczleweli.xyz>
+To: security@debian.org
+Cc: Alexandre Detiste <alexandre.detiste@gmail.com>
+Subject: systemd-cron <=2.8.2 user-crontab-to-root privilege escalation
+User-Agent: NeoMutt/20231221-2-4202cf-dirty
+MIME-Version: 1.0
+Content-Transfer-Encoding: 8bit
+Content-Type: text/plain; charset=utf-8
+Message-ID: <w6jwd4d4k2milkc2rlzwqiokrd3m3wpeczp2k2j4bfkkbvsooj@tarta.nabijaczleweli.xyz>
+
+Hi!
+
+All versions of systemd-cron up to 2.8.2 are vulnerable
+to a local-crontab-to-root privilege escalation attack.
+
+1. If the file "/$onewordcommand" exists for the executed-as user
+   and the one-word command starts with one of +-:@!,
+   that will be a systemd.service(7) control character
+   (so + or ! will run as root)
+2. Same for SHELL starting with the same
+   (This variant was reported to us (Alexandre and I) 
+    by Özgün Kültekin <ozgun@wakefield.co> of Wakefield.)
+3. Same if SHELL contains multiple ExecStart=s
+   (they can be separated by semicolon barewords)
+   and one of the other ones has a control character
+
+Given a crontab of
+	@daily +this/file/under/root/will/be/run/as/root/if/it/exists
+
+	SHELL=+/bin/sh
+	@daily id
+	
+	SHELL=id ; +id ; +/bin/sh
+	@daily printf inside:; id
+services with the following stanzas are generated
+	ExecStart=/bin/sh cron-...-9e0eb3aaa2886a8adfb9548b10ef172a.sh
+or	ExecStart=+this/file/under/root/will/be/run/as/root/if/it/exists
+
+	ExecStart=+/bin/sh cron-...-47091e21cd5e019d67049ff49a9fbbc0.sh
+
+	ExecStart=+id ; +/bin/sh cron-...-02ca6c24552a18ca598531794269ecf9.sh
+this runs
+	(nothing)
+or	/+this/file/under/root/will/be/run/as/root/if/it/exists
+
+	/bin/sh with the program ("id")
+
+	the second id
+	/bin/sh with the program (printf, id)
+as root.
+
+Any user allowed to install user crontabs
+(in /etc/cron.allow or not in /etc/cron.deny)
+can do this.
+In the default configuration neither file exists so any user can do this.
+
+This bug doesn't appear to have been published otherwise.
+
+Every version of systemd-cron ever released is susceptible to 1, 2, and 3
+(incl. bullseye 1.5.16-1 through sid 2.8.2-3).
+
+I'm attaching an upstream patchset with tests and fixes for 1 and 2+3
+that I intend to release as part of systemd-cron 2.8.3,
+and a trixie-security 2.5.1-2+deb13u1 debdiff.
+
+The fixes are targeted: 1 is caused by a fast-path which we disable,
+2+3 are fixed by forbidding ';' anywhere in $SHELL
+and the start from containing any special systemd control characters,
+and using /bin/sh, the default, instead.
+There are no legitimate usecases for a ';' or "SHELL = +anything".
+
+Please assign a CVE and advise best course of action w.r.t.
+release coordination.
+
+Best,
+наб
+
+
+
+
+diff -Nru systemd-cron-2.5.1/debian/changelog systemd-cron-2.5.1/debian/changelog
+- --- systemd-cron-2.5.1/debian/changelog	2025-05-19 09:52:18.000000000 +0200
++++ systemd-cron-2.5.1/debian/changelog	2026-12-03 09:15:25.000000000 +0100
+@@ -1,3 +1,13 @@
++systemd-cron (2.5.1-2+deb13u1) trixie-security; urgency=medium
++
++  * d/p/: import upstream fix for ExecStart=+ privilege escalation bug
++    + 0001: fix scenario where for one-word whatever in "@daily +whatever",
++            if "/+whatever" existed, it would be executed as root
++    + 0002: fix SHELL = +anything and SHELL = ... ; +anything would run
++            anything as root
++
++ -- наб <nabijaczleweli@nabijaczleweli.xyz>  Thu, 03 Dec 2026 09:15:25 +0100
++
+ systemd-cron (2.5.1-2) unstable; urgency=medium
+ 
+   * Always ignore unpurged /etc/cron.d/anacron (See #1106000)
+diff -Nru systemd-cron-2.5.1/debian/patches/0002-Don-t-generate-ExecStart-bin-true-if-running-bin-tru.patch systemd-cron-2.5.1/debian/patches/0002-Don-t-generate-ExecStart-bin-true-if-running-bin-tru.patch
+- --- systemd-cron-2.5.1/debian/patches/0002-Don-t-generate-ExecStart-bin-true-if-running-bin-tru.patch	1970-01-01 01:00:00.000000000 +0100
++++ systemd-cron-2.5.1/debian/patches/0002-Don-t-generate-ExecStart-bin-true-if-running-bin-tru.patch	2026-12-03 09:15:25.000000000 +0100
+@@ -0,0 +1,74 @@
++From: =?utf-8?b?0L3QsNCx?= <nabijaczleweli@nabijaczleweli.xyz>
++Date: Tue, 1 Dec 2026 13:25:00 +0100
++Subject: Don't generate ExecStart=+/bin/true if running "+/bin/true" and
++ /+/bin/true exists
++
++Origin: upstream commit 353af0a19e86609fa529ec8213fc5561021bc3b9
++---
++ src/bin/systemd-crontab-generator.cpp | 6 +++++-
++ test/test-generator                   | 9 ++++++++-
++ 2 files changed, 13 insertions(+), 2 deletions(-)
++
++diff --git _/src/bin/systemd-crontab-generator.cpp _/src/bin/systemd-crontab-generator.cpp
++index 6a38b86..d894cfe 100644
++--- _/src/bin/systemd-crontab-generator.cpp
+++++ _/src/bin/systemd-crontab-generator.cpp
++@@ -78,6 +78,10 @@ static auto systemd_bool_false(const std::string_view & string) -> bool {
++ 	       !strncasecmp(string.data(), "no", string.size()) ||  //
++ 	       !strncasecmp(string.data(), "false", string.size());
++ }
+++// systemd.service(5), ExecStart=, Table 1. Special executable prefixes
+++static auto systemd_is_special_exec_prefix(const std::string_view & word) -> bool {
+++	return !word.empty() && "!+-:@"sv.find(word[0]) != std::string_view::npos;
+++}
++ 
++ enum class Log : std::uint8_t { EMERG, ALERT, CRIT, ERR, WARNING, NOTICE, INFO, DEBUG };
++ // there could be an IGNORE level for logging the .placeholder
++@@ -781,7 +785,7 @@ struct Job {
++ 			if(this->user_gid)
++ 				setfsgid(gid);
++ 
++-			if(!statres && S_ISREG(sb.st_mode))
+++			if(!statres && S_ISREG(sb.st_mode) && !systemd_is_special_exec_prefix(this->execstart))
++ 				return {};
++ 		}
++ 
++diff --git _/test/test-generator _/test/test-generator
++index 230ebaa..ff197dc 100755
++--- _/test/test-generator
+++++ _/test/test-generator
++@@ -36,14 +36,16 @@ assert_dat() {  # file content testname
++ }
++ 
++ {
++-	mkdir -p /etc/home/dummy
+++	mkdir -p /etc/home/dummy /etc/+/bin
++ 	> /etc/a%b%c
++ 	> /etc/home/dummy/a%b%c
+++	ln -s /bin/true /etc/+/bin/
++ 	echo 'dummy:x:12:34:dummy:/etc/home/dummy:/bin/sh' > /etc/passwd
++ 
++ 	mkdir /etc/cron.d
++ 	printf '%s\n' '# test_no_scriptlet'                                       \
++ 	              '@daily dummy /bin/true'                                    \
+++	              '@daily dummy +/bin/true'                                   \
++ 	                                                                          \
++ 	              '# test_period_basic'                                       \
++ 	              'SHELL=/bin/dash'                                           \
++@@ -134,11 +136,16 @@ assert_dat() {  # file content testname
++ 	              '1 0 anacrussy echo a; cat%b%c\%d'                          > /etc/anacrontab
++ 
++ 
+++	cd /etc
++ 	"$S_C_G" /etc/out || { err=$?; echo "$S_C_G" /etc/out = $err >&2; exit $err; }
++ 	cd /etc/out || exit
++ 	assert_key cron-crontab-dummy-e0b1d8dd8cff486372199f7c71b842d1.timer   'OnCalendar' 'daily'         test_no_scriptlet
++ 	assert_key cron-crontab-dummy-e0b1d8dd8cff486372199f7c71b842d1.service 'ExecStart'  '/bin/true'     test_no_scriptlet
++ 
+++	assert_key cron-crontab-dummy-ffed6f4832a098b3cfee8bd60bb76139.timer   'OnCalendar' 'daily'                                                                   test_no_scriptlet+
+++	assert_key cron-crontab-dummy-ffed6f4832a098b3cfee8bd60bb76139.service 'ExecStart'  '/bin/sh /etc/out/cron-crontab-dummy-ffed6f4832a098b3cfee8bd60bb76139.sh' test_no_scriptlet+
+++	assert_dat cron-crontab-dummy-ffed6f4832a098b3cfee8bd60bb76139.sh      '+/bin/true'                                                                           test_no_scriptlet+
+++
++ 	assert_key cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.timer   'OnCalendar' 'daily'                                                                     test_period_basic
++ 	assert_key cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.service 'ExecStart'  '/bin/dash /etc/out/cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.sh' test_period_basic
++ 	assert_dat cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.sh      'true'                                                                                   test_period_basic
+diff -Nru systemd-cron-2.5.1/debian/patches/0003-Refuse-SHELLs-with-or-with-a-special-systemd-prefix.patch systemd-cron-2.5.1/debian/patches/0003-Refuse-SHELLs-with-or-with-a-special-systemd-prefix.patch
+- --- systemd-cron-2.5.1/debian/patches/0003-Refuse-SHELLs-with-or-with-a-special-systemd-prefix.patch	1970-01-01 01:00:00.000000000 +0100
++++ systemd-cron-2.5.1/debian/patches/0003-Refuse-SHELLs-with-or-with-a-special-systemd-prefix.patch	2026-12-03 09:15:25.000000000 +0100
+@@ -0,0 +1,87 @@
++From: =?utf-8?b?0L3QsNCx?= <nabijaczleweli@nabijaczleweli.xyz>
++Date: Tue, 1 Dec 2026 13:48:32 +0100
++Subject: Refuse SHELLs with ; or with a special systemd prefix
++
++Origin: upstream commit 6b338b0625ab3b89324e20b79242f9547b1b4b19
++---
++ src/bin/systemd-crontab-generator.cpp | 10 ++++++++--
++ src/man/crontab.5.in                  |  5 +++++
++ test/test-generator                   | 14 ++++++++++++++
++ 3 files changed, 27 insertions(+), 2 deletions(-)
++
++diff --git _/src/bin/systemd-crontab-generator.cpp _/src/bin/systemd-crontab-generator.cpp
++index d894cfe..6f3ca01 100644
++--- _/src/bin/systemd-crontab-generator.cpp
+++++ _/src/bin/systemd-crontab-generator.cpp
++@@ -317,8 +317,14 @@ struct Job {
++ 			} else {
++ 				// $CRON_INHERIT_VARIABLES handled externally
++ 
++-				if(k == "SHELL"sv)
++-					this->shell = v;
+++				if(k == "SHELL"sv) {
+++					if(systemd_is_special_exec_prefix(v) || v.find(';') != std::string_view::npos) {
+++						this->log(Log::WARNING, "dangerous SHELL=%.*s: using /bin/sh instead", FORMAT_SV(v));
+++						this->shell = "/bin/sh"sv;
+++					} else
+++						this->shell = v;
+++				}
+++
++ 
++ 				if(k == "TZ"sv || k == "CRON_TZ"sv) {
++ 					auto tz = v;
++diff --git _/src/man/crontab.5.in _/src/man/crontab.5.in
++index 771f782..f1b0d14 100644
++--- _/src/man/crontab.5.in
+++++ _/src/man/crontab.5.in
++@@ -437,6 +437,11 @@ .SH LIMITATIONS
++ date and time information and continue execution only if the period
++ matches the desired one.
++ 
+++.B SHELL
+++may not contain a ';' or start with any of '!', '+', '-', ':', or '@'.
+++.B systemd-crontab-generator
+++logs every instance and uses /bin/sh instead.
+++
++ .B systemd-crontab-generator
++ doesn't support these
++ .B vixie-cron
++diff --git _/test/test-generator _/test/test-generator
++index ff197dc..bdf1027 100755
++--- _/test/test-generator
+++++ _/test/test-generator
++@@ -40,6 +40,8 @@ assert_dat() {  # file content testname
++ 	> /etc/a%b%c
++ 	> /etc/home/dummy/a%b%c
++ 	ln -s /bin/true /etc/+/bin/
+++	ln -s /bin/true /etc/+/bin/dash
+++	ln -s /bin/true /etc/+/bin/false
++ 	echo 'dummy:x:12:34:dummy:/etc/home/dummy:/bin/sh' > /etc/passwd
++ 
++ 	mkdir /etc/cron.d
++@@ -50,6 +52,10 @@ assert_dat() {  # file content testname
++ 	              '# test_period_basic'                                       \
++ 	              'SHELL=/bin/dash'                                           \
++ 	              '@daily dummy true'                                         \
+++	              'SHELL = +/bin/dash -x'                                     \
+++	              '@daily dummy false'                                        \
+++	              'SHELL=/bin/true ; +/bin/dash -x'                           \
+++	              '@daily dummy echo gaming'                                  \
++ 	              'SHELL=/bin/sh'                                             \
++ 	                                                                          \
++ 	              '# test_userpath_expansion'                                 \
++@@ -150,6 +156,14 @@ assert_dat() {  # file content testname
++ 	assert_key cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.service 'ExecStart'  '/bin/dash /etc/out/cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.sh' test_period_basic
++ 	assert_dat cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.sh      'true'                                                                                   test_period_basic
++ 
+++	assert_key cron-crontab-dummy-ed4428670304de2d2ad4b4dd0bc994e2.timer   'OnCalendar' 'daily'                                                                         test_period_basic+
+++	assert_key cron-crontab-dummy-ed4428670304de2d2ad4b4dd0bc994e2.service 'ExecStart'  '/bin/sh -x /etc/out/cron-crontab-dummy-ed4428670304de2d2ad4b4dd0bc994e2.sh'    test_period_basic+
+++	assert_dat cron-crontab-dummy-ed4428670304de2d2ad4b4dd0bc994e2.sh      'false'                                                                                      test_period_basic+
+++
+++	assert_key cron-crontab-dummy-cbdc25b95c2fba99b838ff02c21d7669.timer   'OnCalendar' 'daily'                                                                                     test_period_basic++
+++	assert_key cron-crontab-dummy-cbdc25b95c2fba99b838ff02c21d7669.service 'ExecStart'  '/sh /etc/out/cron-crontab-dummy-cbdc25b95c2fba99b838ff02c21d7669.sh'                       test_period_basic++
+++	assert_dat cron-crontab-dummy-cbdc25b95c2fba99b838ff02c21d7669.sh      'echo gaming'                                                                                            test_period_basic++
+++
++ 	assert_key cron-crontab-dummy-de72613675650ff5241aa33a51102b29.service 'ExecStart'  '/bin/sh /etc/out/cron-crontab-dummy-de72613675650ff5241aa33a51102b29.sh' test_userpath_expansion
++ 	assert_dat cron-crontab-dummy-de72613675650ff5241aa33a51102b29.sh      '/etc/home/dummy/fake >/dev/null'                                                      test_userpath_expansion
++ 
+diff -Nru systemd-cron-2.5.1/debian/patches/series systemd-cron-2.5.1/debian/patches/series
+- --- systemd-cron-2.5.1/debian/patches/series	2025-05-19 09:46:12.000000000 +0200
++++ systemd-cron-2.5.1/debian/patches/series	2026-12-03 09:15:25.000000000 +0100
+@@ -1 +1,3 @@
+ always_ignore_anacron.patch
++0002-Don-t-generate-ExecStart-bin-true-if-running-bin-tru.patch
++0003-Refuse-SHELLs-with-or-with-a-special-systemd-prefix.patch
+
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEEfWlHToQCjFzAxEFjvP0LAY0mWPEFAmssTjAACgkQvP0LAY0m
+WPG86RAAjziVlhLLZXZCD5t8WVDcMM3LDv4Pxn50M3146hSqKWA71/eO9JaWCx5e
+g9e5fkcddYimcZoXGQS3DdEeg0aNEnFpKVcSoZ/hMtcj5lPwq9XjT515/JNf8GBx
+SATw5MC6UA847gAX0UyRACzkDEs1SWDWfD4pKo4qbcw7KlNZpZ8CppXATS9J9NkN
+XIK92BE8NBXYLtXuocyEKPkC3TQHY3nudm2Nsa/bl1lWgH79kDZvhYokfS2bRgt/
+idVncUYFfhp0yWGt8zSZNs9ej51wvmJ6SFkMwEWr6t03lWYiQ3AGHqJDhAXtmbL4
+BU0GqcrOjL/ghydDeWT/Qy0E0ZHPOZ8lkdasd3/p7xSnH5KjQH8SiB5Mf13PDYTn
+vAL6A7mSJX12fbMKJLf6e2Jt4A092NcQe6g6eSdKtcvSd3LBeUDkgJ7szGjBicNT
+yjrZf1IFncIU1jrGgyW4FKo9Kjyr3if+BAPvznR2+O+eMHrnxobnY/a/pKEH4x4K
+cWTin9Jvde9H2Ad1MnjcHK43+OHoCu+T5tixViEXDiPaYL8dEQhpQ7a033QiioDn
+FIDkTu1Mo4K8WqMLErYnMV55pmfxRC/VgVtJSFF+4LG2WAolxwx8LHJf60PSws9J
+VQ51DA0/UBjY7HGEuKTiZ2YuFplZxa0m2ncYEYeELLyjta9gNIE=
+=WA8F
+-----END PGP SIGNATURE-----

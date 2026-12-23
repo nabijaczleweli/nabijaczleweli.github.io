@@ -30,4 +30,10 @@ MAIN_HEADING(Analysis notes)
 <h3><a href="/content/assets/notes/elementary.txt">queerness in elementary</a></h3>
 <h3><a href="/content/assets/notes/remote-blockdevs.txt">remote blockdev protocols'<!--'--> IP transports, encryption, authentication</a></h3>
 
+<h3 style="margin-bottom: 0;"><a href="/content/assets/notes/systemd-cron-upto-2.8.2-privesc.txt">Update to systemd-cron 2.5.3.</a></h3>
+<p style="margin-top: 0;">
+	<a href="/content/assets/notes/systemd-cron-upto-2.8.2-privesc.mbox">Original</a>
+	<a href="/content/assets/notes/systemd-cron-upto-2.8.2-privesc.mbox.gpg-d">(<tt>gpg -d</tt>)</a>
+</p>
+
 BOILERPLATE_END()
