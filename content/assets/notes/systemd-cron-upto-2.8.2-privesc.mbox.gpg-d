@@ -1,0 +1,698 @@
+gpg: encrypted with RSA key, ID C3AF784D987528CB
+gpg: encrypted with RSA key, ID 0DD8C0E40F39FB17
+gpg: encrypted with 4096-bit RSA key, ID ED46733532B811FB, created 2015-08-23
+gpg: conversion from 'utf-8' to 'CP850' failed: Illegal byte sequence
+      "\xd0\xbd\xd0\xb0\xd0\xb1 <nabijaczleweli@nabijaczleweli.xyz>"
+Content-Type: multipart/mixed; boundary="365cuwptbpuba3v7"
+Content-Disposition: inline
+
+
+--365cuwptbpuba3v7
+Content-Type: text/plain; charset=utf-8
+Content-Disposition: inline
+Content-Transfer-Encoding: quoted-printable
+
+Hi!
+
+All versions of systemd-cron up to 2.8.2 are vulnerable
+to a local-crontab-to-root privilege escalation attack.
+
+1. If the file "/$onewordcommand" exists for the executed-as user
+   and the one-word command starts with one of +-:@!,
+   that will be a systemd.service(7) control character
+   (so + or ! will run as root)
+2. Same for SHELL starting with the same
+   (This variant was reported to us (Alexandre and I)=20
+    by =C3=96zg=C3=BCn K=C3=BCltekin <ozgun@wakefield.co> of Wakefield.)
+3. Same if SHELL contains multiple ExecStart=3Ds
+   (they can be separated by semicolon barewords)
+   and one of the other ones has a control character
+
+Given a crontab of
+	@daily +this/file/under/root/will/be/run/as/root/if/it/exists
+
+	SHELL=3D+/bin/sh
+	@daily id
+=09
+	SHELL=3Did ; +id ; +/bin/sh
+	@daily printf inside:; id
+services with the following stanzas are generated
+	ExecStart=3D/bin/sh cron-...-9e0eb3aaa2886a8adfb9548b10ef172a.sh
+or	ExecStart=3D+this/file/under/root/will/be/run/as/root/if/it/exists
+
+	ExecStart=3D+/bin/sh cron-...-47091e21cd5e019d67049ff49a9fbbc0.sh
+
+	ExecStart=3D+id ; +/bin/sh cron-...-02ca6c24552a18ca598531794269ecf9.sh
+this runs
+	(nothing)
+or	/+this/file/under/root/will/be/run/as/root/if/it/exists
+
+	/bin/sh with the program ("id")
+
+	the second id
+	/bin/sh with the program (printf, id)
+as root.
+
+Any user allowed to install user crontabs
+(in /etc/cron.allow or not in /etc/cron.deny)
+can do this.
+In the default configuration neither file exists so any user can do this.
+
+This bug doesn't appear to have been published otherwise.
+
+Every version of systemd-cron ever released is susceptible to 1, 2, and 3
+(incl. bullseye 1.5.16-1 through sid 2.8.2-3).
+
+I'm attaching an upstream patchset with tests and fixes for 1 and 2+3
+that I intend to release as part of systemd-cron 2.8.3,
+and a trixie-security 2.5.1-2+deb13u1 debdiff.
+
+The fixes are targeted: 1 is caused by a fast-path which we disable,
+2+3 are fixed by forbidding ';' anywhere in $SHELL
+and the start from containing any special systemd control characters,
+and using /bin/sh, the default, instead.
+There are no legitimate usecases for a ';' or "SHELL =3D +anything".
+
+Please assign a CVE and advise best course of action w.r.t.
+release coordination.
+
+Best,
+=D0=BD=D0=B0=D0=B1
+
+--365cuwptbpuba3v7
+Content-Type: text/x-diff; charset=utf-8
+Content-Disposition: attachment;
+	filename="0001-Add-privilege-escalation-tests.patch"
+Content-Transfer-Encoding: quoted-printable
+
+=46rom 39a7625794b456766a4202b2b52758b31d572a0a Mon Sep 17 00:00:00 2001
+=46rom: =3D?UTF-8?q?=3DD0=3DBD=3DD0=3DB0=3DD0=3DB1?=3D <nabijaczleweli@nabi=
+jaczleweli.xyz>
+Date: Tue, 1 Dec 2026 13:16:16 +0100
+Subject: [PATCH 1/3] Add privilege escalation tests
+MIME-Version: 1.0
+Content-Type: text/plain; charset=3DUTF-8
+Content-Transfer-Encoding: 8bit
+X-Mutt-PGP: OS
+
+1. If the file "/$onewordcommand" exists for the executed-as user
+   and the one-word command starts with one of +-:@!,
+   that will be a systemd.service(7) control character
+   (so + will run as root)
+2. Same for SHELL starting with the same
+3. Same if SHELL contains multiple ExecStart=3Ds
+   (they can be separated by semicolon barewords)
+   and one of the other ones has a control character
+
+Reported-by: =C3=96zg=C3=BCn K=C3=BCltekin <ozgun@wakefield.co> [point 2]
+Message-ID: <CAAHB2_HjM85dn9R4opSywpZ1oFjQgkqF=3DQCi7UOD+Ray2YJYrg@mail.gma=
+il.com>
+---
+ test/test-generator | 24 ++++++++++++++++++++++--
+ 1 file changed, 22 insertions(+), 2 deletions(-)
+
+diff --git test/test-generator test/test-generator
+index df016b5..663120c 100755
+--- test/test-generator
++++ test/test-generator
+@@ -38,18 +38,26 @@ assert_dat() {  # file content testname
+ }
+=20
+ {
+-	mkdir -p /etc/home/dummy
++	mkdir -p /etc/home/dummy /etc/+/bin
+ 	> /etc/a%b%c
+ 	> /etc/home/dummy/a%b%c
++	ln -s /bin/true /etc/+/bin/
++	ln -s /bin/true /etc/+/bin/dash
++	ln -s /bin/true /etc/+/bin/false
+ 	echo 'dummy:x:12:34:dummy:/etc/home/dummy:/bin/sh' > /etc/passwd
+=20
+ 	mkdir /etc/cron.d
+ 	printf '%s\n' '# test_no_scriptlet'                                      =
+ \
+-	              '@daily dummy /bin/true'                                   =
+ \
++	              '@daily dummy  /bin/true'                                  =
+ \
++	              '@daily dummy +/bin/true'                                  =
+ \
+ 	                                                                         =
+ \
+ 	              '# test_period_basic'                                      =
+ \
+ 	              'SHELL=3D/bin/dash -x'                                     =
+   \
+ 	              '@daily dummy true'                                        =
+ \
++	              'SHELL =3D +/bin/dash -x'                                  =
+   \
++	              '@daily dummy false'                                       =
+ \
++	              'SHELL=3D/bin/true ; +/bin/dash -x'                        =
+   \
++	              '@daily dummy echo gaming'                                 =
+ \
+ 	              'SHELL=3D/bin/sh'                                          =
+   \
+ 	                                                                         =
+ \
+ 	              '# test_userpath_expansion'                                =
+ \
+@@ -151,15 +159,27 @@ assert_dat() {  # file content testname
+ 		echo '@hourly gaming' > "$STATEDIR/gamer"
+ 	fi
+=20
++	cd /etc
+ 	"$S_C_G" /etc/out || { err=3D$?; echo "$S_C_G" /etc/out =3D $err >&2; exi=
+t $err; }
+ 	cd /etc/out || exit
+ 	assert_key cron-crontab-dummy-e0b1d8dd8cff486372199f7c71b842d1.timer   'O=
+nCalendar' 'daily'         test_no_scriptlet
+ 	assert_key cron-crontab-dummy-e0b1d8dd8cff486372199f7c71b842d1.service 'E=
+xecStart'  '/bin/true'     test_no_scriptlet
+=20
++	assert_key cron-crontab-dummy-ffed6f4832a098b3cfee8bd60bb76139.timer   'O=
+nCalendar' 'daily'         test_no_scriptlet+
++	assert_key cron-crontab-dummy-ffed6f4832a098b3cfee8bd60bb76139.service 'E=
+xecStart'  '+/bin/true'    test_no_scriptlet+
++
+ 	assert_key cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.timer   'O=
+nCalendar' 'daily'                                                         =
+               test_period_basic
+ 	assert_key cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.service 'E=
+xecStart'  '/bin/dash -x /etc/out/cron-crontab-dummy-d441f91bec8513ca5d4aa2=
+75d61ba4d5.sh' test_period_basic
+ 	assert_dat cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.sh      't=
+rue'                                                                       =
+               test_period_basic
+=20
++	assert_key cron-crontab-dummy-ed4428670304de2d2ad4b4dd0bc994e2.timer   'O=
+nCalendar' 'daily'                                                         =
+                test_period_basic+
++	assert_key cron-crontab-dummy-ed4428670304de2d2ad4b4dd0bc994e2.service 'E=
+xecStart'  '+/bin/dash -x /etc/out/cron-crontab-dummy-ed4428670304de2d2ad4b=
+4dd0bc994e2.sh' test_period_basic+
++	assert_dat cron-crontab-dummy-ed4428670304de2d2ad4b4dd0bc994e2.sh      'f=
+alse'                                                                      =
+                test_period_basic+
++
++	assert_key cron-crontab-dummy-cbdc25b95c2fba99b838ff02c21d7669.timer   'O=
+nCalendar' 'daily'                                                         =
+                            test_period_basic++
++	assert_key cron-crontab-dummy-cbdc25b95c2fba99b838ff02c21d7669.service 'E=
+xecStart'  '/bin/true ; +/bin/dash -x /etc/out/cron-crontab-dummy-cbdc25b95=
+c2fba99b838ff02c21d7669.sh' test_period_basic++
++	assert_dat cron-crontab-dummy-cbdc25b95c2fba99b838ff02c21d7669.sh      'e=
+cho gaming'                                                                =
+                            test_period_basic++
++
+ 	assert_key cron-crontab-dummy-de72613675650ff5241aa33a51102b29.service 'E=
+xecStart'  '/bin/sh /etc/out/cron-crontab-dummy-de72613675650ff5241aa33a511=
+02b29.sh' test_userpath_expansion
+ 	assert_dat cron-crontab-dummy-de72613675650ff5241aa33a51102b29.sh      '/=
+etc/home/dummy/fake >/dev/null'                                            =
+          test_userpath_expansion
+=20
+--=20
+2.39.5
+
+
+--365cuwptbpuba3v7
+Content-Type: text/x-diff; charset=us-ascii
+Content-Disposition: attachment;
+	filename="0002-Don-t-generate-ExecStart-bin-true-if-running-bin-tru.patch"
+Content-Transfer-Encoding: quoted-printable
+
+=46rom 353af0a19e86609fa529ec8213fc5561021bc3b9 Mon Sep 17 00:00:00 2001
+=46rom: =3D?UTF-8?q?=3DD0=3DBD=3DD0=3DB0=3DD0=3DB1?=3D <nabijaczleweli@nabi=
+jaczleweli.xyz>
+Date: Tue, 1 Dec 2026 13:25:00 +0100
+Subject: [PATCH 2/3] Don't generate ExecStart=3D+/bin/true if running
+ "+/bin/true" and /+/bin/true exists
+X-Mutt-PGP: OS
+
+---
+ src/bin/systemd-crontab-generator.cpp | 6 +++++-
+ test/test-generator                   | 5 +++--
+ 2 files changed, 8 insertions(+), 3 deletions(-)
+
+diff --git src/bin/systemd-crontab-generator.cpp src/bin/systemd-crontab-ge=
+nerator.cpp
+index 60f2f17..ec2d124 100644
+--- src/bin/systemd-crontab-generator.cpp
++++ src/bin/systemd-crontab-generator.cpp
+@@ -92,6 +92,10 @@ static auto systemd_bool_false(const std::string_view & =
+string) -> bool {
+ 	       !strncasecmp(string.data(), "no", string.size()) ||  //
+ 	       !strncasecmp(string.data(), "false", string.size());
+ }
++// systemd.service(5), ExecStart=3D, Table 1. Special executable prefixes
++static auto systemd_is_special_exec_prefix(const std::string_view & word) =
+-> bool {
++	return !word.empty() && "!+-:@"sv.find(word[0]) !=3D std::string_view::np=
+os;
++}
+=20
+ enum class Log : std::uint8_t { EMERG, ALERT, CRIT, ERR, WARNING, NOTICE, =
+INFO, DEBUG };
+ // there could be an IGNORE level for logging the .placeholder
+@@ -810,7 +814,7 @@ struct Job {
+ 			if(this->user_gid)
+ 				setfsgid(gid);
+=20
+-			if(!statres && S_ISREG(sb.st_mode))
++			if(!statres && S_ISREG(sb.st_mode) && !systemd_is_special_exec_prefix(t=
+his->execstart))
+ 				return {};
+ 		}
+=20
+diff --git test/test-generator test/test-generator
+index 663120c..c289155 100755
+--- test/test-generator
++++ test/test-generator
+@@ -165,8 +165,9 @@ assert_dat() {  # file content testname
+ 	assert_key cron-crontab-dummy-e0b1d8dd8cff486372199f7c71b842d1.timer   'O=
+nCalendar' 'daily'         test_no_scriptlet
+ 	assert_key cron-crontab-dummy-e0b1d8dd8cff486372199f7c71b842d1.service 'E=
+xecStart'  '/bin/true'     test_no_scriptlet
+=20
+-	assert_key cron-crontab-dummy-ffed6f4832a098b3cfee8bd60bb76139.timer   'O=
+nCalendar' 'daily'         test_no_scriptlet+
+-	assert_key cron-crontab-dummy-ffed6f4832a098b3cfee8bd60bb76139.service 'E=
+xecStart'  '+/bin/true'    test_no_scriptlet+
++	assert_key cron-crontab-dummy-ffed6f4832a098b3cfee8bd60bb76139.timer   'O=
+nCalendar' 'daily'                                                         =
+          test_no_scriptlet+
++	assert_key cron-crontab-dummy-ffed6f4832a098b3cfee8bd60bb76139.service 'E=
+xecStart'  '/bin/sh /etc/out/cron-crontab-dummy-ffed6f4832a098b3cfee8bd60bb=
+76139.sh' test_no_scriptlet+
++	assert_dat cron-crontab-dummy-ffed6f4832a098b3cfee8bd60bb76139.sh      '+=
+/bin/true'                                                                 =
+          test_no_scriptlet+
+=20
+ 	assert_key cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.timer   'O=
+nCalendar' 'daily'                                                         =
+               test_period_basic
+ 	assert_key cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.service 'E=
+xecStart'  '/bin/dash -x /etc/out/cron-crontab-dummy-d441f91bec8513ca5d4aa2=
+75d61ba4d5.sh' test_period_basic
+--=20
+2.39.5
+
+
+--365cuwptbpuba3v7
+Content-Type: text/x-diff; charset=us-ascii
+Content-Disposition: attachment;
+	filename="0003-Refuse-SHELLs-with-or-with-a-special-systemd-prefix.patch"
+Content-Transfer-Encoding: quoted-printable
+
+=46rom 6b338b0625ab3b89324e20b79242f9547b1b4b19 Mon Sep 17 00:00:00 2001
+=46rom: =3D?UTF-8?q?=3DD0=3DBD=3DD0=3DB0=3DD0=3DB1?=3D <nabijaczleweli@nabi=
+jaczleweli.xyz>
+Date: Tue, 1 Dec 2026 13:48:32 +0100
+Subject: [PATCH 3/3] Refuse SHELLs with ; or with a special systemd prefix
+X-Mutt-PGP: OS
+
+---
+ src/bin/systemd-crontab-generator.cpp |  9 +++++++--
+ src/man/crontab.5.in                  | 14 +++++++++++++-
+ test/test-generator                   |  4 ++--
+ 3 files changed, 22 insertions(+), 5 deletions(-)
+
+diff --git src/bin/systemd-crontab-generator.cpp src/bin/systemd-crontab-ge=
+nerator.cpp
+index ec2d124..3354dad 100644
+--- src/bin/systemd-crontab-generator.cpp
++++ src/bin/systemd-crontab-generator.cpp
+@@ -347,8 +347,13 @@ struct Job {
+ 			} else {
+ 				// $CRON_INHERIT_VARIABLES handled externally
+=20
+-				if(k =3D=3D "SHELL"sv)
+-					this->shell =3D v;
++				if(k =3D=3D "SHELL"sv) {
++					if(systemd_is_special_exec_prefix(v) || v.find(';') !=3D std::string_=
+view::npos) {
++						this->log(Log::WARNING, "dangerous SHELL=3D%.*s: using /bin/sh inste=
+ad", FORMAT_SV(v));
++						this->shell =3D "/bin/sh"sv;
++					} else
++						this->shell =3D v;
++				}
+=20
+ 				if(k =3D=3D "TZ"sv || k =3D=3D "CRON_TZ"sv) {
+ 					auto tz =3D v;
+diff --git src/man/crontab.5.in src/man/crontab.5.in
+index 3911bc8..cfb0b2e 100644
+--- src/man/crontab.5.in
++++ src/man/crontab.5.in
+@@ -18,7 +18,7 @@
+ .\"
+ .\" $Id: crontab.5,v 2.4 1994/01/15 20:43:43 vixie Exp $
+ .\"
+-.Dd 2026-05-21
++.Dd 2026-12-01
+ .Dt CRONTAB 5
+ .Os systemd-cron @version@
+ .
+@@ -543,6 +543,18 @@ .Sh LIMITATIONS
+ date and time information and continue execution only if the current time
+ matches the desired one.
+ .Pp
++.Sy SHELL
++may not contain a
++.Sy ;\&
++or start with any of
++.Sy !\& , + , - , :\& ,
++or
++.Sy @ .
++.Xr systemd-crontab-generator 8
++logs every instance and uses
++.Pa /bin/sh
++instead.
++.Pp
+ .Xr systemd-crontab-generator 8
+ doesn't support the following Vixie Cron features:
+ .Bl -bullet -compact -width 0
+diff --git test/test-generator test/test-generator
+index c289155..b41bab9 100755
+--- test/test-generator
++++ test/test-generator
+@@ -174,11 +174,11 @@ assert_dat() {  # file content testname
+ 	assert_dat cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.sh      't=
+rue'                                                                       =
+               test_period_basic
+=20
+ 	assert_key cron-crontab-dummy-ed4428670304de2d2ad4b4dd0bc994e2.timer   'O=
+nCalendar' 'daily'                                                         =
+                test_period_basic+
+-	assert_key cron-crontab-dummy-ed4428670304de2d2ad4b4dd0bc994e2.service 'E=
+xecStart'  '+/bin/dash -x /etc/out/cron-crontab-dummy-ed4428670304de2d2ad4b=
+4dd0bc994e2.sh' test_period_basic+
++	assert_key cron-crontab-dummy-ed4428670304de2d2ad4b4dd0bc994e2.service 'E=
+xecStart'  '/bin/sh /etc/out/cron-crontab-dummy-ed4428670304de2d2ad4b4dd0bc=
+994e2.sh'       test_period_basic+
+ 	assert_dat cron-crontab-dummy-ed4428670304de2d2ad4b4dd0bc994e2.sh      'f=
+alse'                                                                      =
+                test_period_basic+
+=20
+ 	assert_key cron-crontab-dummy-cbdc25b95c2fba99b838ff02c21d7669.timer   'O=
+nCalendar' 'daily'                                                         =
+                            test_period_basic++
+-	assert_key cron-crontab-dummy-cbdc25b95c2fba99b838ff02c21d7669.service 'E=
+xecStart'  '/bin/true ; +/bin/dash -x /etc/out/cron-crontab-dummy-cbdc25b95=
+c2fba99b838ff02c21d7669.sh' test_period_basic++
++	assert_key cron-crontab-dummy-cbdc25b95c2fba99b838ff02c21d7669.service 'E=
+xecStart'  '/bin/sh /etc/out/cron-crontab-dummy-cbdc25b95c2fba99b838ff02c21=
+d7669.sh'                   test_period_basic++
+ 	assert_dat cron-crontab-dummy-cbdc25b95c2fba99b838ff02c21d7669.sh      'e=
+cho gaming'                                                                =
+                            test_period_basic++
+=20
+ 	assert_key cron-crontab-dummy-de72613675650ff5241aa33a51102b29.service 'E=
+xecStart'  '/bin/sh /etc/out/cron-crontab-dummy-de72613675650ff5241aa33a511=
+02b29.sh' test_userpath_expansion
+--=20
+2.39.5
+
+
+--365cuwptbpuba3v7
+Content-Type: text/plain; charset=utf-8
+Content-Disposition: attachment;
+	filename="systemd-cron_2.5.1-2+deb13u1.debdiff"
+Content-Transfer-Encoding: quoted-printable
+
+diff -Nru systemd-cron-2.5.1/debian/changelog systemd-cron-2.5.1/debian/cha=
+ngelog
+--- systemd-cron-2.5.1/debian/changelog	2025-05-19 09:52:18.000000000 +0200
++++ systemd-cron-2.5.1/debian/changelog	2026-12-03 09:15:25.000000000 +0100
+@@ -1,3 +1,13 @@
++systemd-cron (2.5.1-2+deb13u1) trixie-security; urgency=3Dmedium
++
++  * d/p/: import upstream fix for ExecStart=3D+ privilege escalation bug
++    + 0001: fix scenario where for one-word whatever in "@daily +whatever",
++            if "/+whatever" existed, it would be executed as root
++    + 0002: fix SHELL =3D +anything and SHELL =3D ... ; +anything would run
++            anything as root
++
++ -- =D0=BD=D0=B0=D0=B1 <nabijaczleweli@nabijaczleweli.xyz>  Thu, 03 Dec 20=
+26 09:15:25 +0100
++
+ systemd-cron (2.5.1-2) unstable; urgency=3Dmedium
+=20
+   * Always ignore unpurged /etc/cron.d/anacron (See #1106000)
+diff -Nru systemd-cron-2.5.1/debian/patches/0002-Don-t-generate-ExecStart-b=
+in-true-if-running-bin-tru.patch systemd-cron-2.5.1/debian/patches/0002-Don=
+-t-generate-ExecStart-bin-true-if-running-bin-tru.patch
+--- systemd-cron-2.5.1/debian/patches/0002-Don-t-generate-ExecStart-bin-tru=
+e-if-running-bin-tru.patch	1970-01-01 01:00:00.000000000 +0100
++++ systemd-cron-2.5.1/debian/patches/0002-Don-t-generate-ExecStart-bin-tru=
+e-if-running-bin-tru.patch	2026-12-03 09:15:25.000000000 +0100
+@@ -0,0 +1,74 @@
++From: =3D?utf-8?b?0L3QsNCx?=3D <nabijaczleweli@nabijaczleweli.xyz>
++Date: Tue, 1 Dec 2026 13:25:00 +0100
++Subject: Don't generate ExecStart=3D+/bin/true if running "+/bin/true" and
++ /+/bin/true exists
++
++Origin: upstream commit 353af0a19e86609fa529ec8213fc5561021bc3b9
++---
++ src/bin/systemd-crontab-generator.cpp | 6 +++++-
++ test/test-generator                   | 9 ++++++++-
++ 2 files changed, 13 insertions(+), 2 deletions(-)
++
++diff --git _/src/bin/systemd-crontab-generator.cpp _/src/bin/systemd-cront=
+ab-generator.cpp
++index 6a38b86..d894cfe 100644
++--- _/src/bin/systemd-crontab-generator.cpp
+++++ _/src/bin/systemd-crontab-generator.cpp
++@@ -78,6 +78,10 @@ static auto systemd_bool_false(const std::string_view &=
+ string) -> bool {
++ 	       !strncasecmp(string.data(), "no", string.size()) ||  //
++ 	       !strncasecmp(string.data(), "false", string.size());
++ }
+++// systemd.service(5), ExecStart=3D, Table 1. Special executable prefixes
+++static auto systemd_is_special_exec_prefix(const std::string_view & word)=
+ -> bool {
+++	return !word.empty() && "!+-:@"sv.find(word[0]) !=3D std::string_view::n=
+pos;
+++}
++=20
++ enum class Log : std::uint8_t { EMERG, ALERT, CRIT, ERR, WARNING, NOTICE,=
+ INFO, DEBUG };
++ // there could be an IGNORE level for logging the .placeholder
++@@ -781,7 +785,7 @@ struct Job {
++ 			if(this->user_gid)
++ 				setfsgid(gid);
++=20
++-			if(!statres && S_ISREG(sb.st_mode))
+++			if(!statres && S_ISREG(sb.st_mode) && !systemd_is_special_exec_prefix(=
+this->execstart))
++ 				return {};
++ 		}
++=20
++diff --git _/test/test-generator _/test/test-generator
++index 230ebaa..ff197dc 100755
++--- _/test/test-generator
+++++ _/test/test-generator
++@@ -36,14 +36,16 @@ assert_dat() {  # file content testname
++ }
++=20
++ {
++-	mkdir -p /etc/home/dummy
+++	mkdir -p /etc/home/dummy /etc/+/bin
++ 	> /etc/a%b%c
++ 	> /etc/home/dummy/a%b%c
+++	ln -s /bin/true /etc/+/bin/
++ 	echo 'dummy:x:12:34:dummy:/etc/home/dummy:/bin/sh' > /etc/passwd
++=20
++ 	mkdir /etc/cron.d
++ 	printf '%s\n' '# test_no_scriptlet'                                     =
+  \
++ 	              '@daily dummy /bin/true'                                  =
+  \
+++	              '@daily dummy +/bin/true'                                 =
+  \
++ 	                                                                        =
+  \
++ 	              '# test_period_basic'                                     =
+  \
++ 	              'SHELL=3D/bin/dash'                                       =
+    \
++@@ -134,11 +136,16 @@ assert_dat() {  # file content testname
++ 	              '1 0 anacrussy echo a; cat%b%c\%d'                        =
+  > /etc/anacrontab
++=20
++=20
+++	cd /etc
++ 	"$S_C_G" /etc/out || { err=3D$?; echo "$S_C_G" /etc/out =3D $err >&2; ex=
+it $err; }
++ 	cd /etc/out || exit
++ 	assert_key cron-crontab-dummy-e0b1d8dd8cff486372199f7c71b842d1.timer   '=
+OnCalendar' 'daily'         test_no_scriptlet
++ 	assert_key cron-crontab-dummy-e0b1d8dd8cff486372199f7c71b842d1.service '=
+ExecStart'  '/bin/true'     test_no_scriptlet
++=20
+++	assert_key cron-crontab-dummy-ffed6f4832a098b3cfee8bd60bb76139.timer   '=
+OnCalendar' 'daily'                                                        =
+           test_no_scriptlet+
+++	assert_key cron-crontab-dummy-ffed6f4832a098b3cfee8bd60bb76139.service '=
+ExecStart'  '/bin/sh /etc/out/cron-crontab-dummy-ffed6f4832a098b3cfee8bd60b=
+b76139.sh' test_no_scriptlet+
+++	assert_dat cron-crontab-dummy-ffed6f4832a098b3cfee8bd60bb76139.sh      '=
++/bin/true'                                                                =
+           test_no_scriptlet+
+++
++ 	assert_key cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.timer   '=
+OnCalendar' 'daily'                                                        =
+             test_period_basic
++ 	assert_key cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.service '=
+ExecStart'  '/bin/dash /etc/out/cron-crontab-dummy-d441f91bec8513ca5d4aa275=
+d61ba4d5.sh' test_period_basic
++ 	assert_dat cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.sh      '=
+true'                                                                      =
+             test_period_basic
+diff -Nru systemd-cron-2.5.1/debian/patches/0003-Refuse-SHELLs-with-or-with=
+-a-special-systemd-prefix.patch systemd-cron-2.5.1/debian/patches/0003-Refu=
+se-SHELLs-with-or-with-a-special-systemd-prefix.patch
+--- systemd-cron-2.5.1/debian/patches/0003-Refuse-SHELLs-with-or-with-a-spe=
+cial-systemd-prefix.patch	1970-01-01 01:00:00.000000000 +0100
++++ systemd-cron-2.5.1/debian/patches/0003-Refuse-SHELLs-with-or-with-a-spe=
+cial-systemd-prefix.patch	2026-12-03 09:15:25.000000000 +0100
+@@ -0,0 +1,87 @@
++From: =3D?utf-8?b?0L3QsNCx?=3D <nabijaczleweli@nabijaczleweli.xyz>
++Date: Tue, 1 Dec 2026 13:48:32 +0100
++Subject: Refuse SHELLs with ; or with a special systemd prefix
++
++Origin: upstream commit 6b338b0625ab3b89324e20b79242f9547b1b4b19
++---
++ src/bin/systemd-crontab-generator.cpp | 10 ++++++++--
++ src/man/crontab.5.in                  |  5 +++++
++ test/test-generator                   | 14 ++++++++++++++
++ 3 files changed, 27 insertions(+), 2 deletions(-)
++
++diff --git _/src/bin/systemd-crontab-generator.cpp _/src/bin/systemd-cront=
+ab-generator.cpp
++index d894cfe..6f3ca01 100644
++--- _/src/bin/systemd-crontab-generator.cpp
+++++ _/src/bin/systemd-crontab-generator.cpp
++@@ -317,8 +317,14 @@ struct Job {
++ 			} else {
++ 				// $CRON_INHERIT_VARIABLES handled externally
++=20
++-				if(k =3D=3D "SHELL"sv)
++-					this->shell =3D v;
+++				if(k =3D=3D "SHELL"sv) {
+++					if(systemd_is_special_exec_prefix(v) || v.find(';') !=3D std::string=
+_view::npos) {
+++						this->log(Log::WARNING, "dangerous SHELL=3D%.*s: using /bin/sh inst=
+ead", FORMAT_SV(v));
+++						this->shell =3D "/bin/sh"sv;
+++					} else
+++						this->shell =3D v;
+++				}
+++
++=20
++ 				if(k =3D=3D "TZ"sv || k =3D=3D "CRON_TZ"sv) {
++ 					auto tz =3D v;
++diff --git _/src/man/crontab.5.in _/src/man/crontab.5.in
++index 771f782..f1b0d14 100644
++--- _/src/man/crontab.5.in
+++++ _/src/man/crontab.5.in
++@@ -437,6 +437,11 @@ .SH LIMITATIONS
++ date and time information and continue execution only if the period
++ matches the desired one.
++=20
+++.B SHELL
+++may not contain a ';' or start with any of '!', '+', '-', ':', or '@'.
+++.B systemd-crontab-generator
+++logs every instance and uses /bin/sh instead.
+++
++ .B systemd-crontab-generator
++ doesn't support these
++ .B vixie-cron
++diff --git _/test/test-generator _/test/test-generator
++index ff197dc..bdf1027 100755
++--- _/test/test-generator
+++++ _/test/test-generator
++@@ -40,6 +40,8 @@ assert_dat() {  # file content testname
++ 	> /etc/a%b%c
++ 	> /etc/home/dummy/a%b%c
++ 	ln -s /bin/true /etc/+/bin/
+++	ln -s /bin/true /etc/+/bin/dash
+++	ln -s /bin/true /etc/+/bin/false
++ 	echo 'dummy:x:12:34:dummy:/etc/home/dummy:/bin/sh' > /etc/passwd
++=20
++ 	mkdir /etc/cron.d
++@@ -50,6 +52,10 @@ assert_dat() {  # file content testname
++ 	              '# test_period_basic'                                     =
+  \
++ 	              'SHELL=3D/bin/dash'                                       =
+    \
++ 	              '@daily dummy true'                                       =
+  \
+++	              'SHELL =3D +/bin/dash -x'                                 =
+    \
+++	              '@daily dummy false'                                      =
+  \
+++	              'SHELL=3D/bin/true ; +/bin/dash -x'                       =
+    \
+++	              '@daily dummy echo gaming'                                =
+  \
++ 	              'SHELL=3D/bin/sh'                                         =
+    \
++ 	                                                                        =
+  \
++ 	              '# test_userpath_expansion'                               =
+  \
++@@ -150,6 +156,14 @@ assert_dat() {  # file content testname
++ 	assert_key cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.service '=
+ExecStart'  '/bin/dash /etc/out/cron-crontab-dummy-d441f91bec8513ca5d4aa275=
+d61ba4d5.sh' test_period_basic
++ 	assert_dat cron-crontab-dummy-d441f91bec8513ca5d4aa275d61ba4d5.sh      '=
+true'                                                                      =
+             test_period_basic
++=20
+++	assert_key cron-crontab-dummy-ed4428670304de2d2ad4b4dd0bc994e2.timer   '=
+OnCalendar' 'daily'                                                        =
+                 test_period_basic+
+++	assert_key cron-crontab-dummy-ed4428670304de2d2ad4b4dd0bc994e2.service '=
+ExecStart'  '/bin/sh -x /etc/out/cron-crontab-dummy-ed4428670304de2d2ad4b4d=
+d0bc994e2.sh'    test_period_basic+
+++	assert_dat cron-crontab-dummy-ed4428670304de2d2ad4b4dd0bc994e2.sh      '=
+false'                                                                     =
+                 test_period_basic+
+++
+++	assert_key cron-crontab-dummy-cbdc25b95c2fba99b838ff02c21d7669.timer   '=
+OnCalendar' 'daily'                                                        =
+                             test_period_basic++
+++	assert_key cron-crontab-dummy-cbdc25b95c2fba99b838ff02c21d7669.service '=
+ExecStart'  '/sh /etc/out/cron-crontab-dummy-cbdc25b95c2fba99b838ff02c21d76=
+69.sh'                       test_period_basic++
+++	assert_dat cron-crontab-dummy-cbdc25b95c2fba99b838ff02c21d7669.sh      '=
+echo gaming'                                                               =
+                             test_period_basic++
+++
++ 	assert_key cron-crontab-dummy-de72613675650ff5241aa33a51102b29.service '=
+ExecStart'  '/bin/sh /etc/out/cron-crontab-dummy-de72613675650ff5241aa33a51=
+102b29.sh' test_userpath_expansion
++ 	assert_dat cron-crontab-dummy-de72613675650ff5241aa33a51102b29.sh      '=
+/etc/home/dummy/fake >/dev/null'                                           =
+           test_userpath_expansion
++=20
+diff -Nru systemd-cron-2.5.1/debian/patches/series systemd-cron-2.5.1/debia=
+n/patches/series
+--- systemd-cron-2.5.1/debian/patches/series	2025-05-19 09:46:12.000000000 =
++0200
++++ systemd-cron-2.5.1/debian/patches/series	2026-12-03 09:15:25.000000000 =
++0100
+@@ -1 +1,3 @@
+ always_ignore_anacron.patch
++0002-Don-t-generate-ExecStart-bin-true-if-running-bin-tru.patch
++0003-Refuse-SHELLs-with-or-with-a-special-systemd-prefix.patch
+
+--365cuwptbpuba3v7--
+gpg: Signature made 12/03/26 09:41:58 Central European Standard Time
+gpg:                using RSA key 7D69474E84028C5CC0C44163BCFD0B018D2658F1
+gpg: Good signature from "\xd0\xbd\xd0\xb0\xd0\xb1 <nabijaczleweli@nabijaczleweli.xyz>" [ultimate]
+gpg:                 aka "\xd0\xbd\xd0\xb0\xd0\xb1 <nabijaczleweli@gmail.com>" [ultimate]
